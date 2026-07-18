@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Oscar Uploader</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root{
+    --bg:#0f1117; --panel:#171a23; --panel2:#1e2230; --accent:#7c5cff;
+    --accent2:#ff3b30; --text:#e8e9ee; --muted:#8a8fa3; --ok:#2ecc71;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--text); padding:16px; padding-bottom:100px;
+  }
+  h1{font-size:20px; margin:0 0 4px;}
+  .sub{color:var(--muted); font-size:13px; margin-bottom:20px;}
+  .card{
+    background:var(--panel); border-radius:14px; padding:16px; margin-bottom:16px;
+    border:1px solid #262a38;
+  }
+  .card h2{font-size:14px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); margin:0 0 12px;}
+  button{
+    border:none; border-radius:10px; padding:12px 16px; font-size:14px; font-weight:600;
+    cursor:pointer;
+  }
+  .btn-primary{background:var(--accent); color:white; width:100%;}
+  .btn-danger{background:var(--accent2); color:white;}
+  .btn-outline{background:transparent; border:1px solid #3a3f52; color:var(--text);}
+  .row{display:flex; gap:8px; align-items:center;}
+  .channel-pill{
+    display:flex; align-items:center; gap:8px; background:var(--panel2);
+    border-radius:20px; padding:6px 12px; font-size:13px; margin-bottom:8px;
+  }
+  .dot{width:8px; height:8px; border-radius:50%; background:var(--ok);}
+  input[type=text], textarea, select{
+    width:100%; background:var(--panel2); border:1px solid #2f3446; color:var(--text);
+    border-radius:8px; padding:10px; font-size:14px; margin-top:6px;
+  }
+  textarea{resize:vertical; min-height:60px;}
+  .video-item{
+    background:var(--panel2); border-radius:12px; padding:12px; margin-bottom:10px;
+  }
+  .video-item .fname{font-size:13px; color:var(--muted); margin-bottom:8px; word-break:break-all;}
+  .label{font-size:11px; color:var(--muted); text-transform:uppercase; margin-top:8px; display:block;}
+  .status{font-size:12px; margin-top:8px; padding:8px; border-radius:8px;}
+  .status.pending{background:#2a2e3d; color:var(--muted);}
+  .status.uploading{background:#2a2560; color:#b9a9ff;}
+  .status.done{background:#123c24; color:var(--ok);}
+  .status.error{background:#3c1212; color:#ff6b6b;}
+  .empty{color:var(--muted); font-size:13px; text-align:center; padding:20px;}
+  .fixed-bottom{
+    position:fixed; left:0; right:0; bottom:0; padding:12px 16px;
+    background:linear-gradient(to top, var(--bg) 70%, transparent); 
+  }
+  .progress-bar{height:4px; background:#2a2e3d; border-radius:2px; margin-top:8px; overflow:hidden;}
+  .progress-fill{height:100%; background:var(--accent); width:0%; transition:width .2s;}
+  #signinBtn{display:flex; justify-content:center;}
+  .log{
+    background:#0a0c12; border-radius:8px; padding:10px; font-size:11px; font-family:monospace;
+    color:#8a8fa3; max-height:120px; overflow-y:auto; margin-top:10px;
+  }
+</style>
+</head>
+<body>
+
+<h1>🎬 Oscar Uploader</h1>
+<div class="sub">Mobile YouTube bulk uploader</div>
+
+<div class="card" id="authCard">
+  <h2>Connected Channel</h2>
+  <div id="channelStatus" class="empty">Koi channel connect nahi hai</div>
+  <div id="signinBtn"></div>
+  <button class="btn-outline" id="signOutBtn" style="display:none; width:100%; margin-top:8px;">Sign Out</button>
+</div>
+
+<div class="card" id="settingsCard" style="display:none;">
+  <h2>Upload Settings</h2>
+  <label class="label">Privacy</label>
+  <select id="privacy">
+    <option value="public">Public</option>
+    <option value="unlisted">Unlisted</option>
+    <option value="private">Private</option>
+  </select>
+  <label class="label">Category</label>
+  <select id="category">
+    <option value="22">People & Blogs</option>
+    <option value="24">Entertainment</option>
+    <option value="27">Education</option>
+    <option value="28">Science & Tech</option>
+    <option value="15">Pets & Animals</option>
+    <option value="17">Sports</option>
+  </select>
+</div>
+
+<div class="card" id="pickCard" style="display:none;">
+  <h2>Videos</h2>
+  <input type="file" id="filePicker" accept="video/*" multiple style="display:none;">
+  <button class="btn-primary" id="pickBtn">📁 Select Videos from Phone</button>
+  <div id="videoList" style="margin-top:14px;"></div>
+</div>
+
+<div class="fixed-bottom" id="uploadBar" style="display:none;">
+  <button class="btn-primary" id="uploadBtn">🚀 Start Bulk Upload</button>
+</div>
+
+<script>
+const CLIENT_ID = "425938398920-29t766fm5hesmofhkes7htj12rg9pqpu.apps.googleusercontent.com";
+const SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+
+let accessToken = null;
+let tokenClient = null;
+let channelInfo = null;
+let videos = []; // {file, title, description, tags, status}
+
+function log(msg){
+  console.log(msg);
+}
+
+window.onload = function(){
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: SCOPE,
+    callback: (resp) => {
+      if(resp.access_token){
+        accessToken = resp.access_token;
+        onSignedIn();
+      }
+    }
+  });
+  renderSignInButton();
+};
+
+function renderSignInButton(){
+  const btn = document.createElement('button');
+  btn.className = 'btn-primary';
+  btn.style.width = '100%';
+  btn.textContent = '🔑 Connect YouTube Channel';
+  btn.onclick = () => tokenClient.requestAccessToken();
+  const container = document.getElementById('signinBtn');
+  container.innerHTML = '';
+  container.appendChild(btn);
+}
+
+async function onSignedIn(){
+  document.getElementById('channelStatus').innerHTML = '<div class="empty">Loading channel info...</div>';
+  try{
+    const res = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true', {
+      headers: { Authorization: 'Bearer ' + accessToken }
+    });
+    const data = await res.json();
+    if(data.items && data.items.length){
+      channelInfo = data.items[0];
+      const title = channelInfo.snippet.title;
+      const subs = channelInfo.statistics.subscriberCount;
+      document.getElementById('channelStatus').innerHTML = `
+        <div class="channel-pill"><span class="dot"></span> ${title} · ${subs} subs</div>
+      `;
+      document.getElementById('signinBtn').style.display = 'none';
+      document.getElementById('signOutBtn').style.display = 'block';
+      document.getElementById('settingsCard').style.display = 'block';
+      document.getElementById('pickCard').style.display = 'block';
+    } else {
+      document.getElementById('channelStatus').innerHTML = '<div class="empty">Channel nahi mila. Sahi account se login karein.</div>';
+    }
+  }catch(e){
+    document.getElementById('channelStatus').innerHTML = '<div class="empty">Error: ' + e.message + '</div>';
+  }
+}
+
+document.getElementById('signOutBtn').onclick = function(){
+  if(accessToken){
+    google.accounts.oauth2.revoke(accessToken, () => {});
+  }
+  accessToken = null;
+  channelInfo = null;
+  document.getElementById('channelStatus').innerHTML = '<div class="empty">Koi channel connect nahi hai</div>';
+  document.getElementById('signinBtn').style.display = 'block';
+  document.getElementById('signOutBtn').style.display = 'none';
+  document.getElementById('settingsCard').style.display = 'none';
+  document.getElementById('pickCard').style.display = 'none';
+  renderSignInButton();
+};
+
+document.getElementById('pickBtn').onclick = function(){
+  document.getElementById('filePicker').click();
+};
+
+document.getElementById('filePicker').onchange = function(e){
+  const files = Array.from(e.target.files);
+  files.forEach(file => {
+    videos.push({
+      file: file,
+      title: file.name.replace(/\.[^/.]+$/, ""),
+      description: "",
+      tags: "",
+      status: "pending",
+      progress: 0
+    });
+  });
+  renderVideoList();
+  document.getElementById('uploadBar').style.display = videos.length ? 'block' : 'none';
+};
+
+function renderVideoList(){
+  const container = document.getElementById('videoList');
+  if(!videos.length){
+    container.innerHTML = '<div class="empty">Abhi koi video select nahi ki</div>';
+    return;
+  }
+  container.innerHTML = videos.map((v, i) => `
+    <div class="video-item">
+      <div class="fname">📹 ${v.file.name} (${(v.file.size/1024/1024).toFixed(1)} MB)</div>
+      <label class="label">Title</label>
+      <input type="text" value="${v.title.replace(/"/g,'&quot;')}" oninput="videos[${i}].title=this.value">
+      <label class="label">Description</label>
+      <textarea oninput="videos[${i}].description=this.value">${v.description}</textarea>
+      <label class="label">Tags (comma separated)</label>
+      <input type="text" value="${v.tags}" oninput="videos[${i}].tags=this.value" placeholder="tag1, tag2, tag3">
+      <div class="status ${v.status}" id="status-${i}">${statusText(v)}</div>
+      <div class="progress-bar"><div class="progress-fill" id="progress-${i}" style="width:${v.progress}%"></div></div>
+      <button class="btn-outline" style="margin-top:8px;" onclick="removeVideo(${i})">Remove</button>
+    </div>
+  `).join('');
+}
+
+function statusText(v){
+  if(v.status === 'pending') return 'Ready to upload';
+  if(v.status === 'uploading') return 'Uploading... ' + v.progress + '%';
+  if(v.status === 'done') return '✅ Uploaded — ' + (v.videoId ? 'https://youtu.be/' + v.videoId : '');
+  if(v.status === 'error') return '❌ Error: ' + v.error;
+  return '';
+}
+
+function removeVideo(i){
+  videos.splice(i,1);
+  renderVideoList();
+  document.getElementById('uploadBar').style.display = videos.length ? 'block' : 'none';
+}
+
+document.getElementById('uploadBtn').onclick = async function(){
+  if(!accessToken){ alert('Pehle channel connect karein'); return; }
+  const btn = this;
+  btn.disabled = true;
+  btn.textContent = 'Uploading...';
+  for(let i=0; i<videos.length; i++){
+    if(videos[i].status === 'done') continue;
+    await uploadVideo(i);
+  }
+  btn.disabled = false;
+  btn.textContent = '🚀 Start Bulk Upload';
+};
+
+async function uploadVideo(i){
+  const v = videos[i];
+  v.status = 'uploading';
+  v.progress = 0;
+  renderVideoList();
+
+  const privacy = document.getElementById('privacy').value;
+  const category = document.getElementById('category').value;
+  const tagsArr = v.tags.split(',').map(t=>t.trim()).filter(Boolean);
+
+  const metadata = {
+    snippet: {
+      title: v.title || v.file.name,
+      description: v.description || '',
+      tags: tagsArr,
+      categoryId: category
+    },
+    status: {
+      privacyStatus: privacy
+    }
+  };
+
+  try{
+    // Step 1: initiate resumable upload session
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + accessToken,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': v.file.type || 'video/*',
+          'X-Upload-Content-Length': v.file.size
+        },
+        body: JSON.stringify(metadata)
+      }
+    );
+
+    if(!initRes.ok){
+      const errText = await initRes.text();
+      throw new Error('Init failed: ' + initRes.status + ' ' + errText);
+    }
+
+    const uploadUrl = initRes.headers.get('Location');
+    if(!uploadUrl) throw new Error('No upload URL returned');
+
+    // Step 2: upload the file with progress tracking via XHR
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl, true);
+      xhr.setRequestHeader('Content-Type', v.file.type || 'video/*');
+      xhr.upload.onprogress = function(e){
+        if(e.lengthComputable){
+          v.progress = Math.round((e.loaded / e.total) * 100);
+          const fill = document.getElementById('progress-' + i);
+          const stat = document.getElementById('status-' + i);
+          if(fill) fill.style.width = v.progress + '%';
+          if(stat) stat.textContent = 'Uploading... ' + v.progress + '%';
+        }
+      };
+      xhr.onload = function(){
+        if(xhr.status >= 200 && xhr.status < 300){
+          const resp = JSON.parse(xhr.responseText);
+          v.status = 'done';
+          v.videoId = resp.id;
+          resolve();
+        } else {
+          reject(new Error('Upload failed: ' + xhr.status + ' ' + xhr.responseText));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(v.file);
+    });
+
+  }catch(e){
+    v.status = 'error';
+    v.error = e.message;
+  }
+  renderVideoList();
+}
+</script>
+
+</body>
+</html>
